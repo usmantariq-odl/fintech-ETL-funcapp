@@ -83,8 +83,10 @@ internal static class ArchiveFiles
         return false;
     }
 
-    public static string[] Extract(string archive, string root)
+    public static string[] Extract(string archive, string root, ArchiveExtractionLimits limits = null)
     {
+        limits ??= ArchiveExtractionLimits.Load();
+        limits.ValidateInput(new FileInfo(archive).Length);
         Directory.CreateDirectory(root);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
@@ -92,8 +94,13 @@ internal static class ArchiveFiles
 
         string Validate(string name, long size)
         {
-            if (++count > MaxEntries || size < 0 || size > MaxEntryBytes || size > MaxTotalBytes - total)
-                throw new InvalidDataException("Archive exceeds extraction limits.");
+            if (++count > limits.MaxEntries)
+                throw ArchiveExtractionLimits.Exceeded("EtlArchiveMaxEntries", count, limits.MaxEntries, name);
+            if (size < 0) throw new InvalidDataException($"Archive entry has negative declared size: '{name}'.");
+            if (size > limits.MaxEntryBytes)
+                throw ArchiveExtractionLimits.Exceeded("EtlArchiveMaxEntryBytes", size, limits.MaxEntryBytes, name);
+            if (size > limits.MaxTotalBytes - total)
+                throw ArchiveExtractionLimits.Exceeded("EtlArchiveMaxTotalBytes", total + size, limits.MaxTotalBytes, name);
             total += size;
             var normalized = name.Replace('\\', '/');
             while (normalized.StartsWith("./", StringComparison.Ordinal)) normalized = normalized[2..];
@@ -117,7 +124,7 @@ internal static class ArchiveFiles
             while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
             {
                 copied += read;
-                if (copied > size || copied > MaxEntryBytes) throw new InvalidDataException("Archive entry exceeds declared size.");
+                if (copied > size || copied > limits.MaxEntryBytes) throw new InvalidDataException($"Archive entry exceeds declared size: '{Path.GetRelativePath(root, path)}'; declared={size}; copied={copied}.");
                 output.Write(buffer, 0, read);
             }
             if (copied != size) throw new InvalidDataException("Truncated archive entry.");
@@ -148,7 +155,8 @@ internal static class ArchiveFiles
             {
                 if (entry.EntryType == TarEntryType.Directory && entry.Name.TrimEnd('/') is "." or "")
                 {
-                    if (++count > MaxEntries) throw new InvalidDataException("Archive exceeds extraction limits.");
+                    if (++count > limits.MaxEntries)
+                        throw ArchiveExtractionLimits.Exceeded("EtlArchiveMaxEntries", count, limits.MaxEntries, entry.Name);
                     continue;
                 }
                 var path = Validate(entry.Name.TrimEnd('/'), entry.Length);

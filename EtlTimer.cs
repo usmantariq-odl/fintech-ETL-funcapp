@@ -44,6 +44,8 @@ public sealed class EtlTimer
         }
         logger.LogInformation("Scanning Azure SFTP with {Workers} ETL workers; SQL database: {Database}; dry run: {DryRun}",
             settings.WorkerCount, settings.SqlDatabase, settings.DryRun);
+        logger.LogInformation("Archive limits: input {InputBytes} bytes; entries {Entries}; single expanded file {EntryBytes} bytes; total expanded {TotalBytes} bytes",
+            settings.ArchiveLimits.MaxInputBytes, settings.ArchiveLimits.MaxEntries, settings.ArchiveLimits.MaxEntryBytes, settings.ArchiveLimits.MaxTotalBytes);
 
         string[] sites;
         using (var discovery = CreateSftp(settings))
@@ -82,7 +84,7 @@ public sealed class EtlTimer
         var workers = Enumerable.Range(0, workerCount).Select(workerNumber => Task.Run(() =>
         {
             using var worker = new WorkerState(CreateSftp(settings),
-                settings.DryRun ? null : new FtpConnectivity(LegacyLog), () => CreateSftp(settings, settings.ConUsername));
+                settings.DryRun ? null : new FtpConnectivity(LegacyLog, settings.ArchiveLimits), () => CreateSftp(settings, settings.ConUsername));
             logger.LogInformation("ETL site worker {WorkerNumber} started", workerNumber + 1);
             if (localRun) Console.WriteLine($"ETL site worker {workerNumber + 1} started");
 
@@ -175,12 +177,12 @@ public sealed class EtlTimer
                 Directory.CreateDirectory(workDir);
                 try
                 {
-                    if (item.Length > ArchiveFiles.MaxTotalBytes)
+                    if (item.Length > settings.ArchiveLimits.MaxInputBytes)
                     {
                         MoveToArchive(sftp, item.FullName, candidate.MagLink ? "MagLinkException" : "ExceptionFile", site, item.Name);
                         counters.IncrementFailed();
                         logger.LogError("Input {Path} exceeds the file size limit; archived for investigation", item.FullName);
-                        alerts.Report("OversizedInput", site, item.FullName, "Moved to exception folder", $"Input bytes: {item.Length}; limit bytes: {ArchiveFiles.MaxTotalBytes}.");
+                        alerts.Report("OversizedInput", site, item.FullName, "Moved to exception folder", ArchiveExtractionLimits.Exceeded("EtlArchiveMaxInputBytes", item.Length, settings.ArchiveLimits.MaxInputBytes, item.Name).Message);
                         continue;
                     }
                     var localArchive = Path.Combine(workDir, item.Name);

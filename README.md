@@ -1,5 +1,20 @@
 # Fintech ETL Azure Function
 
+## Archive extraction limits
+
+Four environment variables independently bound incoming archives and expanded content. The recommended large-file configuration below covers the inspected site 910021 ZIP (96,314,311 compressed bytes, 767,323,613 expanded bytes, largest CSV 373,094,309 bytes).
+
+| Setting | Recommended value | Meaning |
+| --- | ---: | --- |
+| `EtlArchiveMaxInputBytes` | `268435456` | 256 MiB maximum incoming file before download (also applies to standalone MagLink CSVs) |
+| `EtlArchiveMaxEntries` | `10000` | Maximum archive entries, including directories and non-CSV files |
+| `EtlArchiveMaxEntryBytes` | `536870912` | 512 MiB maximum declared size of one expanded entry |
+| `EtlArchiveMaxTotalBytes` | `1073741824` | 1 GiB maximum combined declared expanded size |
+
+If absent, settings retain the legacy defaults: 250,000,000 incoming bytes, 1,000 entries, 100,000,000 bytes per entry and 250,000,000 expanded bytes. All values must be positive integers; per-entry size cannot exceed total expanded size. Configuration is validated before scanning. Supported configuration ceilings are 100,000 entries, 2,000,000,000 incoming/per-entry bytes and 4,000,000,000 total expanded bytes; these are validation ceilings, not recommended operating values. Limits apply per archive, so concurrent workers can consume multiples of the expanded disk allowance.
+
+ZIP/TGZ extraction stays streamed to disk. Unsafe paths, duplicate paths, links/special files, truncated data and incorrect declared sizes remain rejected. Rejections identify the relevant environment setting, observed count/bytes, limit and entry name; the scan logs its active limits. This changes archive acceptance only, not supported CSV types or database mappings. Existing exception archives are not automatically replayed. Runtime settings require the configurable-limit code to be deployed before they take effect.
+
 The .NET 10 isolated timer scans Azure SFTP every minute. Numeric site IDs of any length are supported when they fit a positive SQL INT. Sites are discovered only under `/Unprocessed`; archives are read from `/Unprocessed/<site ID>/input` and processed sequentially per site, with four site workers by default. `/Unprocessed/<site ID>/output` is a sibling folder reserved for outgoing files and is not scanned by ETL.
 
 The October 19, 2026 comparison found missing TGZ, price-response, CON, MagLink, deterministic CSV ordering and partial-success behavior. These are now implemented. See [PARITY.md](PARITY.md) for the comparison, intentional deployment differences and verification limits.

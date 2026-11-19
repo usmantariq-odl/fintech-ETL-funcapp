@@ -17,6 +17,7 @@ internal sealed class EtlSettings
     public string[] ConDestinations { get; private init; }
     public string ConUsername { get; private init; }
     public int MinimumFileAgeSeconds { get; private init; }
+    public ArchiveExtractionLimits ArchiveLimits { get; private init; }
 
     public static EtlSettings Load()
     {
@@ -80,7 +81,8 @@ internal sealed class EtlSettings
             MagLinkRoot = RemoteRoot(Environment.GetEnvironmentVariable("MagLinkSftpRoot")),
             ConDestinations = conDestinations,
             ConUsername = conUsername,
-            MinimumFileAgeSeconds = minimumAgeSeconds
+            MinimumFileAgeSeconds = minimumAgeSeconds,
+            ArchiveLimits = ArchiveExtractionLimits.Load()
         };
     }
 }

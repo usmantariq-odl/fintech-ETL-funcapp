@@ -35,16 +35,19 @@ public sealed class FtpConnectivity
     public static bool isExceptionOccured { get => ExceptionOccurred.Value; set => ExceptionOccurred.Value = value; }
     private readonly ILog log;
     private readonly IEtlBackend backend;
+    private readonly ArchiveExtractionLimits archiveLimits;
 
     public FtpConnectivity(ILog log) : this(log, new LegacyEtlBackend(log)) { }
-    internal FtpConnectivity(ILog log, IEtlBackend backend) { this.log = log; this.backend = backend; }
+    internal FtpConnectivity(ILog log, IEtlBackend backend, ArchiveExtractionLimits archiveLimits = null)
+    { this.log = log; this.backend = backend; this.archiveLimits = archiveLimits; }
+    internal FtpConnectivity(ILog log, ArchiveExtractionLimits archiveLimits) : this(log, new LegacyEtlBackend(log), archiveLimits) { }
 
     internal EtlOutcome ProcessArchive(string local, string remote, string site, Action<string> forwardCon)
     {
         isFileRegrenerated = isExceptionOccured = false;
         var configured = backend.IsConfigured(site);
         var root = Path.Combine(Path.GetDirectoryName(local)!, "extracted");
-        var files = ArchiveFiles.Extract(local, root);
+        var files = ArchiveFiles.Extract(local, root, archiveLimits);
         // CON delivery also applies to inactive/unconfigured sites, as in the main ETL.
         if (!configured)
         {
