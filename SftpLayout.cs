@@ -6,8 +6,9 @@ internal static class SftpLayout
 {
     public const string UnprocessedRoot = "/Unprocessed";
     public const string ProcessedFolder = "Processed";
+    public const string FutureDatedFolder = "FutureDatedFiles";
     public static IReadOnlyList<string> ArchiveFolders { get; } = Array.AsReadOnly(new[]
-        { ProcessedFolder, "ExceptionFile", "invalidFile", "notconfigured", "RegeneratedFile" });
+        { ProcessedFolder, "ExceptionFile", "invalidFile", "notconfigured", "RegeneratedFile", FutureDatedFolder });
 
     public static bool IsSiteId(string site) => !string.IsNullOrEmpty(site)
         && site.All(c => c is >= '0' and <= '9')

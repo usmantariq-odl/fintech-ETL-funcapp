@@ -248,6 +248,32 @@ Test("Stable cross-platform SQL file keys and supported names", _ =>
     Check(!ArchiveFiles.IsValidName("600005", "other.tgz") && !ArchiveFiles.IsSupported("a.zip.part-1"), "Invalid name accepted.");
     Check(ArchiveFiles.DuplicateName("600005test.tar.gz", 2) == "600005test_2.tar.gz", "Compound archive extension lost on duplicates.");
 });
+Test("Dover archives use Pakistan time and an inclusive future timestamp allowance", _ =>
+{
+    const string site = "007174";
+    var now = new DateTimeOffset(2026, 12, 1, 9, 30, 0, TimeSpan.Zero); // 14:30 PKT
+    var tolerance = TimeSpan.FromMinutes(20);
+    foreach (var extension in new[] { ".zip", ".tgz", ".tar.gz" })
+    {
+        Check(ArchiveFiles.FutureTimestamp(site + "20261201144500" + extension, site, now, tolerance) == null,
+            "A file 15 minutes ahead must proceed.");
+        Check(ArchiveFiles.FutureTimestamp(site + "20261201145000" + extension, site, now, tolerance) == null,
+            "A file exactly 20 minutes ahead must proceed.");
+        Check(ArchiveFiles.FutureTimestamp(site + "20261201145001_1" + extension, site, now, tolerance) == new DateTime(2026, 12, 1, 14, 50, 1),
+            "A file just beyond the allowance must be rejected, including a replay suffix.");
+        Check(ArchiveFiles.FutureTimestamp(site + "20270101120000" + extension, site, now, tolerance).HasValue,
+            "A 2027 filename must be rejected when checked in December 2026.");
+    }
+    Check(ArchiveFiles.FutureTimestamp(site + "20261130143000.zip", site, now, tolerance) == null,
+        "A historical file must still be eligible for replay.");
+    Check(ArchiveFiles.FutureTimestamp(site + "legacy.zip", site, now, tolerance) == null,
+        "A legacy filename without a parseable timestamp must retain its previous handling.");
+    var beforeMidnight = new DateTimeOffset(2026, 12, 1, 18, 55, 0, TimeSpan.Zero); // 23:55 PKT
+    Check(ArchiveFiles.FutureTimestamp("12320261202001500.tgz", "123", beforeMidnight, tolerance) == null,
+        "The allowance must cross midnight and support variable-length site IDs.");
+    Check(ArchiveFiles.FutureTimestamp("12320261202001501.tgz", "123", beforeMidnight, tolerance).HasValue,
+        "A file beyond the allowance across midnight must be rejected.");
+});
 Test("Split archive copy failure never deletes input", _ =>
 {
     var calls = new List<string>();
@@ -326,7 +352,8 @@ Test("Settings follow the database environment variable and validate SQL configu
         ["EtlDryRun"] = "true", ["SftpPassword"] = "test", ["SftpHostKeySha256"] = "SHA256:test",
         ["FintechSqlConnectionString"] = "Server=test;Initial Catalog=FintechStressTesting;Integrated Security=true;",
         ["ConSftpUsername"] = "fintechsftpdata.con-files.sftpadmin", ["ConSftpDestinations"] = "/Unprocessed",
-        ["SftpUsername"] = "fintechsftpdata.sftpadmin", ["MagLinkSftpRoot"] = "", ["EtlWorkerCount"] = "3", ["EtlMinimumFileAgeSeconds"] = "60"
+        ["SftpUsername"] = "fintechsftpdata.sftpadmin", ["MagLinkSftpRoot"] = "", ["EtlWorkerCount"] = "3", ["EtlMinimumFileAgeSeconds"] = "60",
+        ["EtlFutureTimestampToleranceMinutes"] = null
     };
     var saved = overrides.Keys.ToDictionary(k => k, Environment.GetEnvironmentVariable);
     try
@@ -334,6 +361,12 @@ Test("Settings follow the database environment variable and validate SQL configu
         foreach (var item in overrides) Environment.SetEnvironmentVariable(item.Key, item.Value);
         var settings = EtlSettings.Load();
         Check(settings.Username != settings.ConUsername && settings.ConDestinations.SequenceEqual(new[] { "/Unprocessed" }), "CON container connection mixed with source.");
+        Check(settings.FutureTimestampTolerance == TimeSpan.FromMinutes(20), "Default future timestamp allowance changed.");
+        Environment.SetEnvironmentVariable("EtlFutureTimestampToleranceMinutes", "5");
+        Check(EtlSettings.Load().FutureTimestampTolerance == TimeSpan.FromMinutes(5), "Future timestamp allowance did not load from configuration.");
+        Environment.SetEnvironmentVariable("EtlFutureTimestampToleranceMinutes", "-1");
+        Throws<InvalidOperationException>(() => EtlSettings.Load());
+        Environment.SetEnvironmentVariable("EtlFutureTimestampToleranceMinutes", null);
         foreach (var database in new[] { "FintechStressTesting", "FintechStagDB", "AnotherEtlDatabase" })
             foreach (var dryRun in new[] { "true", "false" })
             {
@@ -386,7 +419,7 @@ Test("Successful archives use Processed while error folders stay at root", root 
     var archive = Make(root, ".tgz", ("TIN.csv", "data"));
     var result = new FtpConnectivity(log, new FakeBackend()).ProcessArchive(archive, SftpLayout.Input("600005") + "/test.tgz", "600005", _ => { });
     Check(result.Outputs.Single().Folder == "Processed", "Success still targets ProcessedFile.");
-    Check(SftpLayout.ArchiveFolders.SequenceEqual(new[] { "Processed", "ExceptionFile", "invalidFile", "notconfigured", "RegeneratedFile" }), "Other archive folders changed.");
+    Check(SftpLayout.ArchiveFolders.SequenceEqual(new[] { "Processed", "ExceptionFile", "invalidFile", "notconfigured", "RegeneratedFile", "FutureDatedFiles" }), "Archive folder layout changed unexpectedly.");
 });
 Test("Provisioning derives the numeric site and prefixed SFTP username from username", _ =>
 {

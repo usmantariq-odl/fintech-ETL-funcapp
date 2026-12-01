@@ -8,6 +8,8 @@ namespace CSVReader;
 
 internal static class ArchiveFiles
 {
+    internal static readonly TimeSpan DoverTimeOffset = TimeSpan.FromHours(5);
+
     internal static string ContentHash(string file)
     {
         using var stream = File.OpenRead(file);
@@ -59,12 +61,26 @@ internal static class ArchiveFiles
 
     public static DateTime RegeneratedTimestamp(string archive, string site)
     {
-        var name = Path.GetFileName(archive);
-        if (!name.StartsWith(site, StringComparison.Ordinal) || name.Length < site.Length + 14 + Extension(name).Length
-            || !DateTime.TryParseExact(name.Substring(site.Length, 14), "yyyyMMddHHmmss", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var timestamp))
+        if (!TryReadTimestamp(Path.GetFileName(archive), site, out var timestamp))
             throw new InvalidDataException("Regenerated archive does not have a valid yyyyMMddHHmmss timestamp immediately after its site ID.");
         return timestamp;
+    }
+
+    internal static DateTime? FutureTimestamp(string name, string site, DateTimeOffset now, TimeSpan tolerance)
+    {
+        var pakistanNow = now.ToOffset(DoverTimeOffset).DateTime;
+        return TryReadTimestamp(name, site, out var timestamp) && timestamp - pakistanNow > tolerance
+            ? timestamp : null;
+    }
+
+    private static bool TryReadTimestamp(string name, string site, out DateTime timestamp)
+    {
+        timestamp = default;
+        const int timestampLength = 14;
+        return name.StartsWith(site, StringComparison.Ordinal)
+            && name.Length >= site.Length + timestampLength + Extension(name).Length
+            && DateTime.TryParseExact(name.AsSpan(site.Length, timestampLength), "yyyyMMddHHmmss",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out timestamp);
     }
 
     // Match the legacy marker semantics without mutating the source used for output archives.

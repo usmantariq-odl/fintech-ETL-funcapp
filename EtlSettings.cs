@@ -17,6 +17,7 @@ internal sealed class EtlSettings
     public string[] ConDestinations { get; private init; }
     public string ConUsername { get; private init; }
     public int MinimumFileAgeSeconds { get; private init; }
+    public TimeSpan FutureTimestampTolerance { get; private init; }
     public ArchiveExtractionLimits ArchiveLimits { get; private init; }
 
     public static EtlSettings Load()
@@ -60,6 +61,10 @@ internal sealed class EtlSettings
         var minimumAgeSeconds = string.IsNullOrWhiteSpace(minimumAge) ? 60
             : int.TryParse(minimumAge, out var age) && age >= 0 ? age
             : throw new InvalidOperationException("EtlMinimumFileAgeSeconds must be a nonnegative integer.");
+        var futureTolerance = Environment.GetEnvironmentVariable("EtlFutureTimestampToleranceMinutes");
+        var futureToleranceMinutes = string.IsNullOrWhiteSpace(futureTolerance) ? 20
+            : int.TryParse(futureTolerance, out var minutes) && minutes >= 0 ? minutes
+            : throw new InvalidOperationException("EtlFutureTimestampToleranceMinutes must be a nonnegative integer.");
         var conDestinations = (Environment.GetEnvironmentVariable("ConSftpDestinations") ?? "")
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(RemoteRoot).Distinct(StringComparer.Ordinal).ToArray();
         var conUsername = Environment.GetEnvironmentVariable("ConSftpUsername");
@@ -82,6 +87,7 @@ internal sealed class EtlSettings
             ConDestinations = conDestinations,
             ConUsername = conUsername,
             MinimumFileAgeSeconds = minimumAgeSeconds,
+            FutureTimestampTolerance = TimeSpan.FromMinutes(futureToleranceMinutes),
             ArchiveLimits = ArchiveExtractionLimits.Load()
         };
     }

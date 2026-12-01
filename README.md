@@ -33,9 +33,12 @@ Destinations at the SFTP container root:
 | All CSVs failed or archive is corrupt | `/ExceptionFile/<site ID>/<original name>` |
 | Inactive/unmapped site | `/notconfigured/<site ID>/<original name>` after CON forwarding |
 | Filename does not begin with its site folder ID | `/invalidFile/<site ID>/<original name>` |
+| Dover filename timestamp is more than the allowed minutes ahead | `/FutureDatedFiles/<site ID>/<original name>` |
 | MagLink success / inactive site / data error | `/MagLinkProcessed/<site ID>/`, `/MagLinkNotConfigured/<site ID>/`, `/MagLinkException/<site ID>/` |
 
 Partial-result archives retain their original extension and nested CSV paths. Input is deleted only after both filtered archives are published. An existing archive destination is preserved; subsequent versions go under `duplicate`. Transient SQL, local I/O, CON delivery and SFTP failures leave input for retry. Deterministic SQL data failures (including truncation 2628/8152) fail the affected CSV and produce Partial/Failed exception outputs. Regenerated files require a 14-digit `yyyyMMddHHmmss` timestamp immediately after the site ID; hourly recalculation uses the mapped Omni site and timestamp ±1 hour. The timestamp is validated before inserting rows.
+
+Before downloading a Dover archive, the timer compares a valid `yyyyMMddHHmmss` immediately after the filename's site ID with the current Pakistan time (UTC+05:00) for that file. The default allowance is 20 minutes, inclusive. A file dated exactly 20 minutes ahead can proceed. An archive beyond the allowance is moved intact, logged and counted separately without extracting its CSVs. The folder is created on the first rejection. Older filename formats with no parseable timestamp follow their existing validation rules. The SFTP modification-time check still determines upload readiness. MagLink has its own input flow.
 
 The requested container layout is:
 
@@ -50,6 +53,7 @@ sftp-data/
   invalidFile/<site ID>/<original archive>
   notconfigured/<site ID>/<original archive>
   RegeneratedFile/<site ID>/<original archive>
+  FutureDatedFiles/<site ID>/<original archive>
 ```
 
 On October 19, 2026, the user requested a reset of existing `sftp-data` folders while preserving site `111111`. That site was moved intact to `/Unprocessed/111111`; its existing empty `input` and `output` directories were verified before and after the move. The other 1,005 old top-level directories and their contents were removed, then the empty root archive folders above were created. `con-files` was outside the cleanup scope and was not changed. Live runs ensure `input` and `output` exist for discovered sites; dry runs do not create folders.
@@ -68,6 +72,7 @@ Start with [local.settings.example.json](local.settings.example.json). Private `
 | `EtlDryRun` | `true` lists eligible files without downloading, SQL processing or remote writes; `false` enables processing |
 | `EtlWorkerCount` | Concurrent site workers, 1–32; default 4 |
 | `EtlMinimumFileAgeSeconds` | Minimum input age; default 60 seconds |
+| `EtlFutureTimestampToleranceMinutes` | Nonnegative whole minutes a Dover archive filename may be ahead of the current Pakistan time; default 20 |
 | `ConSftpUsername` | Container-qualified CON login: `fintechsftpdata.con-files.sftpadmin`; uses the existing SFTP host/password/fingerprint |
 | `ConSftpDestinations` | Absolute directories within the CON connection's container, separated by `;`; configured as `/Unprocessed` |
 | `MagLinkSftpRoot` | Optional absolute SFTP root containing `<site ID>/stockLevels*.csv` and `<site ID>/deliveries*.csv`; empty disables discovery |

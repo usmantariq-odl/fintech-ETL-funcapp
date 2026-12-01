@@ -100,11 +100,11 @@ public sealed class EtlTimer
 
         if (watch.Elapsed >= runBudget)
             logger.LogWarning("Run budget reached; remaining files will be picked up by the next timer run");
-        logger.LogInformation("Scan complete: {Found} files found, {Processed} processed, {Regenerated} regenerated, {NotConfigured} not configured, {Invalid} invalid, {Failed} failed or left for retry",
-            counters.Found, counters.Processed, counters.Regenerated, counters.NotConfigured, counters.Invalid, counters.Failed);
+        logger.LogInformation("Scan complete: {Found} files found, {Processed} processed, {Regenerated} regenerated, {NotConfigured} not configured, {Invalid} invalid, {Failed} failed or left for retry; {FutureDated} future-dated files quarantined",
+            counters.Found, counters.Processed, counters.Regenerated, counters.NotConfigured, counters.Invalid, counters.Failed, counters.FutureDated);
         LastRunFailed = counters.Failed;
         if (localRun)
-            Console.WriteLine($"{(settings.DryRun ? "Dry run" : "Live run")}: {counters.Found} files found, {counters.Processed} processed, {counters.NotConfigured} not configured, {counters.Invalid} invalid, {counters.Failed} failed or left for retry.");
+            Console.WriteLine($"{(settings.DryRun ? "Dry run" : "Live run")}: {counters.Found} files found, {counters.Processed} processed, {counters.NotConfigured} not configured, {counters.Invalid} invalid, {counters.Failed} failed or left for retry; {counters.FutureDated} future-dated files quarantined.");
     }
 
     private void ProcessSite(WorkerState worker, string site, EtlSettings settings, RunCounters counters,
@@ -167,16 +167,31 @@ public sealed class EtlTimer
                     }
                     continue;
                 }
+                var processingTime = DateTimeOffset.UtcNow;
+                var futureTimestamp = candidate.MagLink ? null
+                    : ArchiveFiles.FutureTimestamp(item.Name, site, processingTime, settings.FutureTimestampTolerance);
                 if (settings.DryRun)
                 {
-                    logger.LogInformation("Dry run: would process {Path} and archive by ETL result", item.FullName);
+                    if (futureTimestamp.HasValue)
+                        logger.LogInformation("Dry run: would move future-dated archive {Path} to /{Folder}/{Site}/",
+                            item.FullName, SftpLayout.FutureDatedFolder, site);
+                    else
+                        logger.LogInformation("Dry run: would process {Path} and archive by ETL result", item.FullName);
                     continue;
                 }
 
-                var workDir = Path.Combine(Path.GetTempPath(), "FintechEtl", Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(workDir);
+                string workDir = null;
                 try
                 {
+                    if (futureTimestamp is { } timestamp)
+                    {
+                        var destination = MoveToArchive(sftp, item.FullName, SftpLayout.FutureDatedFolder, site, item.Name);
+                        counters.IncrementFutureDated();
+                        logger.LogWarning("Future-dated archive {Input} moved to {Destination}. Filename timestamp (PKT): {FileTimestamp:yyyy-MM-dd HH:mm:ss}. Checked at (PKT): {CheckedAt:yyyy-MM-dd HH:mm:ss}. Allowed minutes ahead: {ToleranceMinutes}",
+                            item.FullName, destination, timestamp, processingTime.ToOffset(ArchiveFiles.DoverTimeOffset),
+                            settings.FutureTimestampTolerance.TotalMinutes);
+                        continue;
+                    }
                     if (item.Length > settings.ArchiveLimits.MaxInputBytes)
                     {
                         MoveToArchive(sftp, item.FullName, candidate.MagLink ? "MagLinkException" : "ExceptionFile", site, item.Name);
@@ -185,6 +200,8 @@ public sealed class EtlTimer
                         alerts.Report("OversizedInput", site, item.FullName, "Moved to exception folder", ArchiveExtractionLimits.Exceeded("EtlArchiveMaxInputBytes", item.Length, settings.ArchiveLimits.MaxInputBytes, item.Name).Message);
                         continue;
                     }
+                    workDir = Path.Combine(Path.GetTempPath(), "FintechEtl", Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(workDir);
                     var localArchive = Path.Combine(workDir, item.Name);
                     using (var local = File.Create(localArchive)) sftp.DownloadFile(item.FullName, local);
                     var afterDownload = sftp.GetAttributes(item.FullName);
@@ -273,7 +290,7 @@ public sealed class EtlTimer
                 }
                 finally
                 {
-                    try { Directory.Delete(workDir, true); }
+                    try { if (workDir != null && Directory.Exists(workDir)) Directory.Delete(workDir, true); }
                     catch (Exception ex) { logger.LogWarning(ex, "Could not remove temporary folder {Path}", workDir); }
                 }
             }
@@ -450,12 +467,14 @@ public sealed class EtlTimer
         private int regenerated;
         private int notConfigured;
         private int invalid;
+        private int futureDated;
         private int failed;
         public int Found => Volatile.Read(ref found);
         public int Processed => Volatile.Read(ref processed);
         public int Regenerated => Volatile.Read(ref regenerated);
         public int NotConfigured => Volatile.Read(ref notConfigured);
         public int Invalid => Volatile.Read(ref invalid);
+        public int FutureDated => Volatile.Read(ref futureDated);
         public int Failed => Volatile.Read(ref failed);
         public bool TryTakeFile(int maxFiles)
         {
@@ -471,6 +490,7 @@ public sealed class EtlTimer
         public void IncrementRegenerated() => Interlocked.Increment(ref regenerated);
         public void IncrementNotConfigured() => Interlocked.Increment(ref notConfigured);
         public void IncrementInvalid() => Interlocked.Increment(ref invalid);
+        public void IncrementFutureDated() => Interlocked.Increment(ref futureDated);
         public void IncrementFailed() => Interlocked.Increment(ref failed);
     }
 }

@@ -16,6 +16,7 @@
     "EtlSqlCommandTimeoutSeconds": "300",
     "EtlCsvTransactionTimeoutSeconds": "1200",
     "EtlMinimumFileAgeSeconds": "60",
+    "EtlFutureTimestampToleranceMinutes": "20",
     "EtlArchiveMaxEntries": "10000",
     "EtlArchiveMaxInputBytes": "268435456",
     "EtlArchiveMaxEntryBytes": "536870912",
