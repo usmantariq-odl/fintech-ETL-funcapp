@@ -5,6 +5,7 @@ internal sealed class SiteConfigurationWriter(SQLService sql)
         ConfigurationValidator.Validate(request, products);
         await sql.ExecuteConfigurationTransactionAsync(request.Fintech_SiteId, async () =>
         {
+            await sql.CaptureSiteConfigurationHistoryAsync(request.Fintech_SiteId, Path.GetFileName(request.filePath));
             // Clear assets/mappings only. Never delete the existing activation row.
             await sql.ClearSiteConfiguration(request.Fintech_CustomerId, request.Fintech_SiteId);
             if (!await HelperService.CreateSiteAssets(request, sql))

@@ -86,6 +86,18 @@ WHERE sm.FC_SiteID = @FCSiteId";
         }
     }
 
+    internal virtual async Task CaptureSiteConfigurationHistoryAsync(int siteId, string? fileName)
+    {
+        if (configurationTransaction is null)
+            throw new InvalidOperationException("Configuration history must be captured inside the replacement transaction.");
+
+        await ExecuteNonQueryAsync(
+            "EXEC dbo.CaptureFintechSiteConfigurationHistory @OmniSiteId = @siteId, " +
+            "@ChangeSource = 'AutoSite', @Operation = 'ReplaceConfiguration', @SourceReference = @fileName;",
+            new SqlParameter("@siteId", SqlDbType.Int) { Value = siteId },
+            new SqlParameter("@fileName", SqlDbType.NVarChar, 512) { Value = (object?)fileName ?? DBNull.Value });
+    }
+
     /// <summary>
     /// Replaceable site configuration only; the activation record is preserved. Includes
     /// Assets
@@ -375,7 +387,7 @@ WHERE IsConfigurationAllowed = 1 OR IsActivationAllowed = 1";
         finally { if (ownsConnection) await connection.DisposeAsync(); }
     }
 
-    public async Task<bool> ExecuteNonQueryAsync(string query)
+    public async Task<bool> ExecuteNonQueryAsync(string query, params SqlParameter[] parameters)
     {
         var connection = configurationConnection ?? new SqlConnection(_settings.Value.AzureSql);
         bool ownsConnection = configurationConnection is null;
@@ -383,6 +395,7 @@ WHERE IsConfigurationAllowed = 1 OR IsActivationAllowed = 1";
         {
             if (ownsConnection) await connection.OpenAsync();
             await using var command = new SqlCommand(query, connection, configurationTransaction);
+            command.Parameters.AddRange(parameters);
             return await command.ExecuteNonQueryAsync() > 0;
         }
         finally { if (ownsConnection) await connection.DisposeAsync(); }

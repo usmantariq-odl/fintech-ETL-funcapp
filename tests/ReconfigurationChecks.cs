@@ -40,20 +40,20 @@ internal static class ReconfigurationChecks
                 Check(sql.Transactions == 0 && sql.Clears == 0 && sql.Active && sql.Assets.Single().AssetName == "working asset", "Invalid input mutated working configuration.");
             });
         }
-        foreach (var failure in new[] { "clear", "area", "assets", "sqlException", "areaMapping", "readAssets", "tankMapping", "pumpMapping", "activation" })
+        foreach (var failure in new[] { "history", "clear", "area", "assets", "sqlException", "areaMapping", "readAssets", "tankMapping", "pumpMapping", "activation" })
         {
             await Test($"Failure at {failure} rolls back assets, mappings and activation", async () =>
             {
                 var sql = new FakeConfigurationSql { FailAt = failure };
                 await Reject(() => new SiteConfigurationWriter(sql).ReplaceAsync(Request(), sql.Products, true));
-                Check(sql.RolledBack && !sql.Committed && sql.Active && sql.Assets.Single().AssetName == "working asset" && sql.TankMapping == "working tanks" && sql.PumpMapping == "working pumps", "Failed replacement did not restore the snapshot.");
+                Check(sql.RolledBack && !sql.Committed && sql.Active && sql.Assets.Single().AssetName == "working asset" && sql.TankMapping == "working tanks" && sql.PumpMapping == "working pumps" && sql.History.Count == 0, "Failed replacement did not restore the snapshot.");
             });
         }
         await Test("Valid replacement commits all mappings and preserves existing activation when activation is not requested", async () =>
         {
             var sql = new FakeConfigurationSql();
             await new SiteConfigurationWriter(sql).ReplaceAsync(Request(), sql.Products, false);
-            Check(sql.Committed && !sql.RolledBack && sql.Active && sql.Activations == 0 && sql.Assets.Count == 3 && sql.TankMapping == "new tanks" && sql.PumpMapping == "new pumps", "Valid replacement was incomplete or changed activation.");
+            Check(sql.Committed && !sql.RolledBack && sql.Active && sql.Activations == 0 && sql.Assets.Count == 3 && sql.TankMapping == "new tanks" && sql.PumpMapping == "new pumps" && sql.History.SequenceEqual(new[] { ("working tanks", "working pumps") }), "Valid replacement was incomplete or changed activation.");
         });
         await Test("Fusion grade-name whitespace resolves tanks and hoses without rewriting source XML", async () =>
         {
@@ -249,14 +249,29 @@ internal sealed class FakeConfigurationSql() : SQLService(Options.Create(new App
     public SiteMetaDataResponse Site = new() { FCSiteId = 600005, FintechSiteId = 42, FintechCustomerId = 7, FintechSiteName = "Test Site", IsActive = true, IsConfigurationAllowed = true, IsActivationAllowed = true, Status = "In Progress" };
     public List<AssetResponse> Assets = [new() { AssetId = 100, AssetName = "working asset", AssetType = "24" }];
     public string TankMapping = "working tanks", PumpMapping = "working pumps", FailAt = "";
+    public List<(string Tanks, string Pumps)> History { get; } = new();
     public bool Active = true, Committed, RolledBack;
     public int Transactions, Clears, Activations, Restores;
     public override async Task ExecuteConfigurationTransactionAsync(int siteId, Func<Task> replace)
     {
         Transactions++; var assets = Assets.ToList(); var tank = TankMapping; var pump = PumpMapping; bool active = Active;
+        int historyCount = History.Count;
         try { await replace(); Committed = true; }
-        catch { Assets = assets; TankMapping = tank; PumpMapping = pump; Active = active; RolledBack = true; throw; }
+        catch
+        {
+            Assets = assets; TankMapping = tank; PumpMapping = pump; Active = active; RolledBack = true;
+            History.RemoveRange(historyCount, History.Count - historyCount);
+            throw;
+        }
     }
+    internal override Task CaptureSiteConfigurationHistoryAsync(int siteId, string? fileName)
+    {
+        if (FailAt == "history") throw new InvalidOperationException("Simulated history capture failure.");
+        if (TankMapping.Length != 0 || PumpMapping.Length != 0)
+            History.Add((TankMapping, PumpMapping));
+        return Task.CompletedTask;
+    }
+
     public override Task<bool> ClearSiteConfiguration(int customerId, int siteId) { Clears++; Assets.Clear(); TankMapping = PumpMapping = ""; if (FailAt == "clear") throw new InvalidOperationException("Simulated SQL cleanup failure."); return Task.FromResult(true); }
     public override Task<int> CreateArea(int siteId, string siteName) => Task.FromResult(FailAt == "area" ? 0 : 1);
     public override Task<bool> CreateAssets(List<CreateAssetRequest> assets)
