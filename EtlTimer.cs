@@ -185,7 +185,9 @@ public sealed class EtlTimer
                 {
                     if (futureTimestamp is { } timestamp)
                     {
-                        var destination = MoveToArchive(sftp, item.FullName, SftpLayout.FutureDatedFolder, site, item.Name);
+                        var destination = QuarantineFutureDatedArchive(site, item.FullName, timestamp, processingTime,
+                            settings.FutureTimestampTolerance,
+                            () => MoveToArchive(sftp, item.FullName, SftpLayout.FutureDatedFolder, site, item.Name), alerts.Report);
                         counters.IncrementFutureDated();
                         logger.LogWarning("Future-dated archive {Input} moved to {Destination}. Filename timestamp (PKT): {FileTimestamp:yyyy-MM-dd HH:mm:ss}. Checked at (PKT): {CheckedAt:yyyy-MM-dd HH:mm:ss}. Allowed minutes ahead: {ToleranceMinutes}",
                             item.FullName, destination, timestamp, processingTime.ToOffset(ArchiveFiles.DoverTimeOffset),
@@ -303,6 +305,19 @@ public sealed class EtlTimer
             if (localRun) Console.Error.WriteLine($"Could not scan site {site}: {ex}");
             if (SftpSessionRecovery.IsTransient(ex) || !sftp.IsConnected) ResetConnection(sftp);
         }
+    }
+
+    internal static string QuarantineFutureDatedArchive(string site, string input, DateTime timestamp,
+        DateTimeOffset checkedAt, TimeSpan tolerance, Func<string> moveArchive,
+        Action<string, string, string, string, string> report)
+    {
+        var destination = moveArchive();
+        var checkedAtPkt = checkedAt.ToOffset(ArchiveFiles.DoverTimeOffset);
+        var cutoff = checkedAtPkt.Add(tolerance);
+        var detail = FormattableString.Invariant(
+            $"The archive filename is dated {timestamp:yyyy-MM-dd HH:mm:ss} PKT. Checked at {checkedAtPkt:yyyy-MM-dd HH:mm:ss} PKT with a {tolerance.TotalMinutes:0}-minute allowance (cutoff {cutoff:yyyy-MM-dd HH:mm:ss} PKT). Check the device clock before resending the corrected file.");
+        report("FutureDatedArchive", site, input, "Moved to " + destination, detail);
+        return destination;
     }
 
     internal static bool ShouldAlertNotConfigured(IEnumerable<string> folders, Func<string, bool> folderExists)

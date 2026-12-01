@@ -721,6 +721,40 @@ Test("SQL checkpoint identity distinguishes content versions without changing sc
     Check(Key(remote, first).SequenceEqual(Key(remote.Replace("/Unprocessed", "").Replace('/', '\\'), first.ToLowerInvariant())), "Content checkpoint aliases or hash case are inconsistent.");
     Throws<InvalidDataException>(() => Key(remote, "invalid"));
 });
+Test("A future-dated ZIP queues one detailed alert after quarantine", root =>
+{
+    const string site = "600005";
+    const string filename = "60000520270101120000.zip";
+    var original = Make(root, ".zip", ("PSL.csv", "synthetic test data"));
+    var inputFile = Path.Combine(root, filename);
+    File.Move(original, inputFile);
+    var input = SftpLayout.Input(site) + "/" + filename;
+    var destination = $"/FutureDatedFiles/{site}/{filename}";
+    var quarantineFile = Path.Combine(root, SftpLayout.FutureDatedFolder, site, filename);
+    var checkedAt = new DateTimeOffset(2026, 12, 1, 9, 30, 0, TimeSpan.Zero);
+    var tolerance = TimeSpan.FromMinutes(20);
+    var future = ArchiveFiles.FutureTimestamp(Path.GetFileName(inputFile), site, checkedAt, tolerance);
+    Check(future.HasValue, "Sample ZIP was not detected as future-dated.");
+    var digest = new AlertDigest();
+    void Capture(string category, string alertSite, string file, string disposition, string detail) =>
+        digest.Add(new EtlAlert(category, alertSite, file, disposition, detail, "test", checkedAt));
+
+    Throws<IOException>(() => EtlTimer.QuarantineFutureDatedArchive(site, input, future.Value, checkedAt, tolerance,
+        () => throw new IOException("Test move failed"), Capture));
+    Check(digest.Total == 0 && File.Exists(inputFile), "Failed move must not report a successful quarantine.");
+
+    EtlTimer.QuarantineFutureDatedArchive(site, input, future.Value, checkedAt, tolerance, () =>
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(quarantineFile)!);
+        File.Move(inputFile, quarantineFile);
+        return destination;
+    }, Capture);
+    Check(!File.Exists(inputFile) && File.Exists(quarantineFile) && digest.Total == 1, "Expected one alert after the ZIP moved.");
+    var email = EtlErrorEmails.Render(digest, "test-app", false);
+    Check(email.Subject.Contains("FutureDatedArchive") && email.Subject.Contains(site), "Alert subject lost the category or site.");
+    foreach (var value in new[] { filename, destination, "2027-01-01 12:00:00 PKT", "2026-12-01 14:30:00 PKT", "20-minute", "2026-12-01 14:50:00 PKT" })
+        Check(email.Text.Contains(value) && email.Html.Contains(value), "Alert omitted: " + value);
+});
 Test("Individual email keeps one event, site and file diagnostics after persistence", root =>
 {
     for (var i = 0; i < 500; i++)
