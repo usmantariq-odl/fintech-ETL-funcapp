@@ -173,5 +173,6 @@ if (args.Contains("--scan-once") || args.Contains("--process-once"))
 
 var host = new HostBuilder()
     .ConfigureFunctionsWorkerDefaults()
+    .ConfigureAutoSite()
     .Build();
 host.Run();
